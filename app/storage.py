@@ -14,10 +14,13 @@ DEFAULT_CONFIG = {
     "test_url": "https://speed.cloudflare.com/__down",
     "test_bytes": 10_000_000,
     "timeout_seconds": 30,
+    "history_limit": 2000,
     "proxies": [
         # {"name": "My VPN", "host": "127.0.0.1", "port": 1080, "enabled": True}
     ],
 }
+
+MAX_HISTORY_ROWS = 20000
 
 _lock = threading.Lock()
 
@@ -90,12 +93,17 @@ def save_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "test_url": str(cfg.get("test_url") or DEFAULT_CONFIG["test_url"]).strip(),
         "test_bytes": int(cfg.get("test_bytes") or DEFAULT_CONFIG["test_bytes"]),
         "timeout_seconds": max(5, int(cfg.get("timeout_seconds") or DEFAULT_CONFIG["timeout_seconds"])),
+        "history_limit": int(cfg.get("history_limit") or DEFAULT_CONFIG["history_limit"]),
         "proxies": normalize_proxies(cfg.get("proxies", [])),
     }
     if cleaned["test_bytes"] < 100_000:
         cleaned["test_bytes"] = 100_000
     if cleaned["test_bytes"] > 200_000_000:
         cleaned["test_bytes"] = 200_000_000
+    if cleaned["history_limit"] < 100:
+        cleaned["history_limit"] = 100
+    if cleaned["history_limit"] > MAX_HISTORY_ROWS:
+        cleaned["history_limit"] = MAX_HISTORY_ROWS
     with _lock, _connect() as conn:
         conn.execute("UPDATE config SET value = ? WHERE id = 1", (json.dumps(cleaned),))
         conn.commit()
@@ -155,10 +163,34 @@ def add_result(result: Dict[str, Any]) -> None:
             ),
         )
         conn.commit()
+    # Keep DB size bounded (defaults are safe even if config read fails for some reason)
+    try:
+        cfg = get_config()
+        prune_results(int(cfg.get("history_limit") or DEFAULT_CONFIG["history_limit"]))
+    except Exception:
+        # Pruning is best-effort; the insert itself already succeeded.
+        pass
+
+
+def prune_results(limit: int) -> int:
+    """Keep only the newest `limit` rows. Returns number of deleted rows."""
+    limit = max(100, min(int(limit), MAX_HISTORY_ROWS))
+    with _lock, _connect() as conn:
+        cur = conn.execute(
+            """
+            DELETE FROM results
+            WHERE id NOT IN (
+                SELECT id FROM results ORDER BY ts DESC, id DESC LIMIT ?
+            )
+            """,
+            (limit,),
+        )
+        conn.commit()
+        return int(cur.rowcount or 0)
 
 
 def list_results(limit: int = 200, proxy_name: Optional[str] = None) -> List[Dict[str, Any]]:
-    limit = max(1, min(int(limit), 5000))
+    limit = max(1, min(int(limit), 1000))
     with _lock, _connect() as conn:
         if proxy_name:
             rows = conn.execute(
@@ -171,6 +203,28 @@ def list_results(limit: int = 200, proxy_name: Optional[str] = None) -> List[Dic
                 (limit,),
             ).fetchall()
     return [_row_to_dict(r) for r in rows]
+
+
+def list_proxy_names_from_results() -> List[str]:
+    with _lock, _connect() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT proxy_name FROM results ORDER BY proxy_name COLLATE NOCASE"
+        ).fetchall()
+    return [str(r["proxy_name"]) for r in rows if r["proxy_name"]]
+
+
+def delete_results_for_proxy(proxy_name: str) -> int:
+    with _lock, _connect() as conn:
+        cur = conn.execute("DELETE FROM results WHERE proxy_name = ?", (proxy_name,))
+        conn.commit()
+        return int(cur.rowcount or 0)
+
+
+def clear_all_results() -> int:
+    with _lock, _connect() as conn:
+        cur = conn.execute("DELETE FROM results")
+        conn.commit()
+        return int(cur.rowcount or 0)
 
 
 def latest_results_per_proxy() -> List[Dict[str, Any]]:

@@ -40,6 +40,11 @@
             <span>Таймаут (сек)</span>
             <input id="timeoutSeconds" type="number" min="5" max="300" step="1" />
           </label>
+          <label class="field">
+            <span>Лимит записей в БД</span>
+            <input id="historyLimit" type="number" min="100" max="20000" step="100" />
+            <small>Старые записи автоматически удаляются.</small>
+          </label>
           <label class="field field-wide">
             <span>URL теста (должен поддерживать параметр <code>bytes</code>)</span>
             <input id="testUrl" type="text" spellcheck="false" />
@@ -102,9 +107,9 @@
       <div class="card-header row">
         <div>
           <h2>История измерений</h2>
-          <p>Последние результаты (успех/ошибка, скорость, задержка).</p>
+          <p>Последние результаты (успех/ошибка, скорость, задержка). В интерфейсе показываются последние 200 записей.</p>
         </div>
-        <div class="row gap">
+        <div class="row gap wrap">
           <label class="inline-filter">
             <span>Фильтр по прокси:</span>
             <select id="historyFilter">
@@ -112,6 +117,8 @@
             </select>
           </label>
           <button id="refreshHistoryBtn" class="btn secondary">Обновить</button>
+          <button id="deleteProxyHistoryBtn" class="btn secondary danger-soft">Удалить историю прокси</button>
+          <button id="clearHistoryBtn" class="btn secondary danger-soft">Очистить всю историю</button>
         </div>
       </div>
       <div class="table-wrap">

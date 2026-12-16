@@ -185,6 +185,15 @@ input[type="checkbox"] {
   padding: 7px 10px;
   font-size: 13px;
 }
+.btn.danger-soft {
+  color: #a94457;
+  background: #fff8f9;
+  border-color: #efd6db;
+}
+.btn.danger-soft:hover {
+  background: #fff1f3;
+  border-color: #e8c3ca;
+}
 .btn.small { padding: 6px 10px; font-size: 13px; }
 .btn:disabled { opacity: 0.6; cursor: default; transform: none; }
 
@@ -361,6 +370,7 @@ input[type="checkbox"] {
 }
 .meta-line strong { color: #2a3b55; font-weight: 600; }
 .row.gap { display: flex; align-items: center; gap: 10px; }
+.row.gap.wrap { flex-wrap: wrap; justify-content: flex-end; }
 .inline-filter {
   display: inline-flex;
   align-items: center;

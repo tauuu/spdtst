@@ -116,6 +116,7 @@
     const intervalHours = Number(el('intervalHours').value);
     const testMb = Number(el('testMb').value);
     const timeoutSeconds = Number(el('timeoutSeconds').value);
+    const historyLimit = Number(el('historyLimit').value);
     const testUrl = el('testUrl').value.trim();
     const proxies = getProxiesFromForm()
       .filter((p) => p.host && p.port)
@@ -131,6 +132,7 @@
       test_url: testUrl,
       test_bytes: Math.round(testMb * 1_000_000),
       timeout_seconds: timeoutSeconds,
+      history_limit: Math.round(historyLimit),
       proxies,
     };
   }
@@ -139,6 +141,7 @@
     el('intervalHours').value = cfg.interval_hours ?? 6;
     el('testMb').value = Math.max(1, Math.round((cfg.test_bytes || 10000000) / 1_000_000));
     el('timeoutSeconds').value = cfg.timeout_seconds ?? 30;
+    el('historyLimit').value = cfg.history_limit ?? 2000;
     el('testUrl').value = cfg.test_url || 'https://speed.cloudflare.com/__down';
     renderProxyRows(cfg.proxies || []);
     syncFilterOptions();
@@ -147,12 +150,16 @@
   function syncFilterOptions() {
     const select = el('historyFilter');
     const current = select.value;
-    const names = getProxiesFromForm()
+    const namesFromForm = getProxiesFromForm()
       .map((p) => p.name || (p.host && p.port ? `${p.host}:${p.port}` : ''))
       .filter(Boolean);
-    const uniq = Array.from(new Set(names));
+    const namesFromResults = (state.results || []).map((r) => r.proxy_name).filter(Boolean);
+    const namesFromSummary = state.summary && state.summary.proxies ? Object.keys(state.summary.proxies) : [];
+    const uniq = Array.from(new Set([...namesFromForm, ...namesFromSummary, ...namesFromResults]))
+      .sort((a, b) => a.localeCompare(b, 'ru'));
     select.innerHTML = '<option value="">Все</option>' + uniq.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
     if (uniq.includes(current)) select.value = current;
+    else select.value = '';
   }
 
   function renderStatus() {
@@ -294,6 +301,7 @@ rest:
     if (proxy) q.set('proxy_name', proxy);
     state.results = await api(`/api/results?${q.toString()}`);
     renderHistory();
+    syncFilterOptions();
   }
 
   async function refreshAll() {
@@ -313,6 +321,10 @@ rest:
     }
     if (!cfg.test_url) {
       setStatus('configStatus', 'Укажите URL теста.', 'err');
+      return;
+    }
+    if (!Number.isFinite(cfg.history_limit) || cfg.history_limit < 100 || cfg.history_limit > 20000) {
+      setStatus('configStatus', 'Лимит истории должен быть от 100 до 20000.', 'err');
       return;
     }
     for (const p of cfg.proxies) {
@@ -371,6 +383,40 @@ rest:
     }
   }
 
+  async function deleteProxyHistory() {
+    const proxy = el('historyFilter').value;
+    if (!proxy) {
+      setStatus('globalStatus', 'Выберите прокси в фильтре истории, чтобы удалить его историю.', 'err');
+      return;
+    }
+    if (!confirm(`Удалить всю историю для прокси "${proxy}"? Это также уберёт его карточку, если он не настроен в списке прокси.`)) {
+      return;
+    }
+    try {
+      const q = new URLSearchParams({ proxy_name: proxy });
+      const res = await api(`/api/results?${q.toString()}`, { method: 'DELETE' });
+      setStatus('globalStatus', `История прокси "${proxy}" удалена (записей: ${res.deleted ?? 0}).`, 'ok');
+      el('historyFilter').value = '';
+      await Promise.all([loadSummary(), loadHistory()]);
+    } catch (e) {
+      setStatus('globalStatus', `Не удалось удалить историю прокси: ${e.message}`, 'err');
+    }
+  }
+
+  async function clearHistory() {
+    if (!confirm('Очистить всю историю измерений? Настройки прокси останутся.')) {
+      return;
+    }
+    try {
+      const res = await api('/api/results', { method: 'DELETE' });
+      setStatus('globalStatus', `История очищена (записей: ${res.deleted ?? 0}).`, 'ok');
+      el('historyFilter').value = '';
+      await Promise.all([loadSummary(), loadHistory()]);
+    } catch (e) {
+      setStatus('globalStatus', `Не удалось очистить историю: ${e.message}`, 'err');
+    }
+  }
+
   function bindEvents() {
     el('addProxyBtn').addEventListener('click', () => {
       const body = el('proxiesBody');
@@ -393,6 +439,8 @@ rest:
     el('saveConfigBtn').addEventListener('click', saveConfig);
     el('runNowBtn').addEventListener('click', runNow);
     el('refreshHistoryBtn').addEventListener('click', () => loadHistory().catch((e) => setStatus('globalStatus', e.message, 'err')));
+    el('deleteProxyHistoryBtn').addEventListener('click', () => deleteProxyHistory());
+    el('clearHistoryBtn').addEventListener('click', () => clearHistory());
     el('historyFilter').addEventListener('change', () => loadHistory().catch((e) => setStatus('globalStatus', e.message, 'err')));
 
     // keep filter in sync when editing names

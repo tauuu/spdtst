@@ -44,6 +44,7 @@ class ConfigIn(BaseModel):
     test_url: str = Field("https://speed.cloudflare.com/__down")
     test_bytes: int = Field(10_000_000, ge=100_000, le=200_000_000)
     timeout_seconds: int = Field(30, ge=5, le=300)
+    history_limit: int = Field(2000, ge=100, le=20000)
     proxies: List[ProxyIn] = Field(default_factory=list)
 
 
@@ -160,12 +161,14 @@ app = FastAPI(title="VPN Speed Monitor", version="1.0.0")
 @app.on_event("startup")
 async def on_startup() -> None:
     storage.init_db()
+    cfg = storage.get_config()
+    # Enforce retention on startup (useful after upgrades or manual DB imports).
+    storage.prune_results(int(cfg.get("history_limit", 2000)))
     sched = _get_scheduler()
     if not sched.running:
         sched.start()
     reschedule_from_config()
     # Run an initial test shortly after startup if there are proxies configured
-    cfg = storage.get_config()
     if any(p.get("enabled", True) for p in cfg.get("proxies", [])):
         asyncio.create_task(run_speed_tests(trigger="startup"))
 
@@ -191,6 +194,8 @@ async def get_config() -> Dict[str, Any]:
 async def put_config(payload: ConfigIn) -> Dict[str, Any]:
     cfg = storage.save_config(payload.model_dump())
     reschedule_from_config()
+    # Apply retention immediately if the limit was lowered.
+    storage.prune_results(int(cfg.get("history_limit", 2000)))
     return cfg
 
 
@@ -210,10 +215,19 @@ async def status() -> Dict[str, Any]:
 
 @app.get("/api/results")
 async def get_results(
-    limit: int = Query(200, ge=1, le=5000),
+    limit: int = Query(200, ge=1, le=1000),
     proxy_name: Optional[str] = Query(None),
 ) -> List[Dict[str, Any]]:
     return storage.list_results(limit=limit, proxy_name=proxy_name)
+
+
+@app.delete("/api/results")
+async def delete_results(proxy_name: Optional[str] = Query(None)) -> Dict[str, Any]:
+    if proxy_name:
+        deleted = storage.delete_results_for_proxy(proxy_name)
+        return {"status": "ok", "deleted": deleted, "proxy_name": proxy_name}
+    deleted = storage.clear_all_results()
+    return {"status": "ok", "deleted": deleted, "scope": "all"}
 
 
 @app.get("/api/stats")
