@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VPN Speed Monitor</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="header">
+      <div>
+        <h1>VPN Speed Monitor</h1>
+        <p class="subtitle">Регулярная проверка скорости SOCKS5-прокси (для TrueNAS Scale / Home Assistant)</p>
+      </div>
+      <div class="header-actions">
+        <button id="runNowBtn" class="btn primary">Запустить тест сейчас</button>
+        <span id="runState" class="pill muted">Загрузка...</span>
+      </div>
+    </header>
+
+    <section class="grid">
+      <div class="card">
+        <div class="card-header">
+          <h2>Настройки теста</h2>
+          <p>Как часто запускать и что скачивать для измерения.</p>
+        </div>
+        <div class="form-grid">
+          <label class="field">
+            <span>Периодичность (часы)</span>
+            <input id="intervalHours" type="number" min="0.1" max="168" step="0.1" />
+            <small>Например: 6 = каждые 6 часов, 0.5 = каждые 30 минут.</small>
+          </label>
+          <label class="field">
+            <span>Размер теста (МБ)</span>
+            <input id="testMb" type="number" min="1" max="200" step="1" />
+            <small>Больше = точнее, но дольше и больше трафика.</small>
+          </label>
+          <label class="field">
+            <span>Таймаут (сек)</span>
+            <input id="timeoutSeconds" type="number" min="5" max="300" step="1" />
+          </label>
+          <label class="field field-wide">
+            <span>URL теста (должен поддерживать параметр <code>bytes</code>)</span>
+            <input id="testUrl" type="text" spellcheck="false" />
+            <small>По умолчанию используется Cloudflare: <code>https://speed.cloudflare.com/__down</code></small>
+          </label>
+        </div>
+        <div class="card-footer">
+          <button id="saveConfigBtn" class="btn">Сохранить настройки</button>
+          <span id="configStatus" class="status-text"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header row">
+          <div>
+            <h2>SOCKS5 прокси</h2>
+            <p>Добавьте VPN/прокси, которые нужно проверять. Формат: имя + IP/host + порт.</p>
+          </div>
+          <button id="addProxyBtn" class="btn secondary">+ Добавить прокси</button>
+        </div>
+        <div class="table-wrap">
+          <table class="table proxies-table">
+            <thead>
+              <tr>
+                <th style="width: 28%">Имя</th>
+                <th style="width: 34%">Хост / IP</th>
+                <th style="width: 14%">Порт</th>
+                <th style="width: 12%">Вкл.</th>
+                <th style="width: 12%"></th>
+              </tr>
+            </thead>
+            <tbody id="proxiesBody">
+              <!-- rows injected by JS -->
+            </tbody>
+          </table>
+        </div>
+        <div class="card-footer subtle">
+          <span class="muted-note">Подсказка: имя будет использоваться в Home Assistant (лучше латиница/без пробелов, но не обязательно).</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header row">
+        <div>
+          <h2>Текущий статус</h2>
+          <p>Сводка по последним проверкам. Данные обновляются автоматически.</p>
+        </div>
+        <div class="meta-line">
+          <span>Следующий запуск: <strong id="nextRun">—</strong></span>
+          <span>Последний запуск: <strong id="lastRun">—</strong></span>
+        </div>
+      </div>
+      <div id="summaryCards" class="summary-cards">
+        <!-- cards injected by JS -->
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header row">
+        <div>
+          <h2>История измерений</h2>
+          <p>Последние результаты (успех/ошибка, скорость, задержка).</p>
+        </div>
+        <div class="row gap">
+          <label class="inline-filter">
+            <span>Фильтр по прокси:</span>
+            <select id="historyFilter">
+              <option value="">Все</option>
+            </select>
+          </label>
+          <button id="refreshHistoryBtn" class="btn secondary">Обновить</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Время (UTC)</th>
+              <th>Прокси</th>
+              <th>Адрес</th>
+              <th>Статус</th>
+              <th>Скорость</th>
+              <th>Задержка</th>
+              <th>Скачано</th>
+              <th>Ошибка</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody">
+            <tr><td colspan="8" class="empty">Нет данных</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h2>Интеграция с Home Assistant</h2>
+        <p>Удобные JSON-эндпоинты для REST-сенсоров.</p>
+      </div>
+      <div class="ha-grid">
+        <div class="ha-block">
+          <div class="ha-label">Сводка по всем прокси</div>
+          <code id="haSummaryUrl" class="code-block"></code>
+          <p class="muted-note">Возвращает <code>proxies</code> (объект по имени), <code>next_run_at</code>, <code>running</code>.</p>
+        </div>
+        <div class="ha-block">
+          <div class="ha-label">Один прокси (последний результат + статистика)</div>
+          <code id="haProxyUrl" class="code-block"></code>
+          <p class="muted-note">Замените <code>&lt;NAME&gt;</code> на имя прокси (URL-encoded).</p>
+        </div>
+      </div>
+      <details class="ha-example">
+        <summary>Пример конфигурации Home Assistant (REST sensor)</summary>
+        <pre id="haExample" class="code-block pre"></pre>
+      </details>
+    </section>
+
+    <footer class="footer">
+      <span>VPN Speed Monitor • данные хранятся в <code>data/app.db</code></span>
+      <span id="globalStatus" class="status-text"></span>
+    </footer>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

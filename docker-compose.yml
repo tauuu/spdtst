@@ -1,0 +1,13 @@
+services:
+  vpn-speed-monitor:
+    build: .
+    image: vpn-speed-monitor:local
+    container_name: vpn-speed-monitor
+    ports:
+      - "8000:8000"
+    environment:
+      - DATA_DIR=/data
+      - TZ=UTC
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
